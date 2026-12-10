@@ -100,10 +100,11 @@ jobs:
       # commit built, so the APK has a link that needs no sign-in or unzipping
       - name: Put it on a release of its own
         if: github.event_name == 'workflow_dispatch' && inputs.publish
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-${{ github.sha }}
-          target_commitish: ${{ github.sha }}
-          name: APK ${{ steps.name.outputs.file }}
-          prerelease: true
-          files: ${{ steps.name.outputs.file }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.name.outputs.file }}
+        run: |
+          tag="apk-${GITHUB_SHA::7}"
+          gh release view "$tag" >/dev/null 2>&1 && gh release upload "$tag" "$FILE" --clobber && exit 0
+          gh release create "$tag" "$FILE" --target "$GITHUB_SHA" --prerelease \
+            --title "Pocket Native APK ($tag)" --notes "Built by the Build Android APK workflow from $GITHUB_SHA."
