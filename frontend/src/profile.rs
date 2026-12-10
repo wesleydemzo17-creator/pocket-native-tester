@@ -62,3 +62,31 @@ pub fn find(titles: &Path, title_id: u64) -> Option<Profile> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// every folder in titles/ is found by [find]: named by its title id as
+    /// [find] spells it, 16 upper case hex digits, and its profile, where it
+    /// has one, reads and names the game. a folder spelled any other way, or
+    /// a profile that doesn't read, would be passed over without a word.
+    #[test]
+    fn every_title_folder_is_found() {
+        let titles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../titles");
+        for entry in std::fs::read_dir(&titles).unwrap() {
+            let entry = entry.unwrap();
+            if !entry.file_type().unwrap().is_dir() {
+                continue;
+            }
+            let folder = entry.file_name().to_string_lossy().into_owned();
+            let id = u64::from_str_radix(&folder, 16).unwrap_or_else(|_| panic!("titles/{folder} isn't a title id"));
+            assert_eq!(folder, format!("{id:016X}"), "titles/{folder} isn't spelled as find looks for it");
+            let path = entry.path().join("profile.toml");
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let profile: Profile = toml::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert!(!profile.name.trim().is_empty(), "{} names no game", path.display());
+            assert!(find(&titles, id).is_some());
+        }
+    }
+}

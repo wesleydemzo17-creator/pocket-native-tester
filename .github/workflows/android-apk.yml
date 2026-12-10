@@ -1,0 +1,92 @@
+# builds the Android app on GitHub's runners, with scripts/android/build.sh
+# --test: io.github.pocketnative.test, "Pocket Native (test)", which installs
+# beside the official app rather than over it, as a fork can't sign with the
+# official key.
+#
+# Run it from the Actions tab (Build Android APK > Run workflow), or push a
+# tag starting with v to also put the APK on a release of that tag.
+#
+# The C compiler the app builds games with on the phone, LLVM's zip, is taken
+# from the official release's APK and checked against the SHA-256
+# Builder.java expects; making it here would take hours and come out with
+# another checksum.
+#
+# Signing: with no secrets each run makes a new key, and Android won't
+# install a build over one signed with another key. To keep one key, make it
+# once:
+#   keytool -genkeypair -keystore pn.keystore -alias pocketnative \
+#     -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Pocket Native"
+# and add it in Settings > Secrets and variables > Actions as
+# ANDROID_KEYSTORE_BASE64 (base64 -w0 pn.keystore) and ANDROID_KEYSTORE_PASS.
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      llvm_from:
+        description: Repository whose latest release's APK holds the LLVM zip
+        default: whovian64/pocket-native
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Take LLVM from the official APK
+        env:
+          LLVM_FROM: ${{ inputs.llvm_from || 'whovian64/pocket-native' }}
+        run: |
+          builder=scripts/android/java/io/github/pocketnative/Builder.java
+          version=$(sed -n 's/.*String LLVM = "\(.*\)";/\1/p' "$builder")
+          sum=$(sed -n 's/.*LLVM_SHA256 = "\(.*\)";/\1/p' "$builder")
+          mkdir -p dl
+          curl -sSfL -o dl/official.apk "https://github.com/$LLVM_FROM/releases/latest/download/pocket-native.apk"
+          unzip -p dl/official.apk "assets/llvm-$version-android.zip" > "dl/llvm-$version-android.zip"
+          echo "$sum  dl/llvm-$version-android.zip" | sha256sum -c - || {
+            echo "::error::$LLVM_FROM's latest APK doesn't hold the LLVM $version Builder.java expects"
+            exit 1
+          }
+          echo "LLVM_ZIP=$PWD/dl/llvm-$version-android.zip" >> "$GITHUB_ENV"
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          mkdir -p build/.work-android
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > build/.work-android/test.keystore
+            echo "KEYSTORE_PASS=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: this APK gets a new key, uninstall the last one before installing it"
+          fi
+
+      - name: Build the APK
+        run: bash scripts/android/build.sh --test --out "$PWD/build"
+
+      - name: Name it by version
+        id: name
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          name="pocket-native-$version-${GITHUB_SHA::7}.apk"
+          mv build/pocket-native-test.apk "build/$name"
+          echo "file=build/$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-native-apk
+          path: ${{ steps.name.outputs.file }}
+          if-no-files-found: error
+
+      - name: Put it on the tag's release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.name.outputs.file }}
