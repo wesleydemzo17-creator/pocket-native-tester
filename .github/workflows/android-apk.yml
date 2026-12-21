@@ -7,10 +7,12 @@
 # tag starting with v to also put the APK on a release of that tag. A run
 # from the Actions tab puts it on a pre-release of its own, apk-<commit>.
 #
-# The C compiler the app builds games with on the phone, LLVM's zip, is taken
-# from the official release's APK and checked against the SHA-256
-# Builder.java expects; making it here would take hours and come out with
-# another checksum.
+# What the APK carries besides the engine, as scripts/android/ci-packs.sh
+# says: the C compiler the app builds games with on the phone, LLVM, comes
+# from the official release's APK, checked against the SHA-256 Builder.java
+# expects, as making it here would take hours; the Turnip Vulkan driver and
+# libadrenotools are built by kit/build-turnip.sh, and build.sh checks the
+# driver against Drivers.java's SHA-256.
 #
 # Signing: with no secrets each run makes a new key, and Android won't
 # install a build over one signed with another key. To keep one key, make it
@@ -25,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       llvm_from:
-        description: Repository whose latest release's APK holds the LLVM zip
+        description: Repository whose latest release's APK holds the LLVM pack
         default: whovian64/pocket-native
       publish:
         description: Also put the APK on a release, apk-<commit>, for a plain download link
@@ -44,21 +46,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Take LLVM from the official APK
+      # Turnip and libadrenotools built by kit/build-turnip.sh, kept between
+      # runs while that script, which pins what it builds, stays the same
+      - uses: actions/cache@v4
+        with:
+          path: dl/turnip/out
+          key: turnip-${{ hashFiles('kit/build-turnip.sh', 'scripts/android/Containerfile') }}
+
+      - name: LLVM from the official APK, Turnip and libadrenotools built
         env:
           LLVM_FROM: ${{ inputs.llvm_from || 'whovian64/pocket-native' }}
         run: |
-          builder=scripts/android/java/io/github/pocketnative/Builder.java
-          version=$(sed -n 's/.*String LLVM = "\(.*\)";/\1/p' "$builder")
-          sum=$(sed -n 's/.*LLVM_SHA256 = "\(.*\)";/\1/p' "$builder")
-          mkdir -p dl
-          curl -sSfL -o dl/official.apk "https://github.com/$LLVM_FROM/releases/latest/download/pocket-native.apk"
-          unzip -p dl/official.apk "assets/llvm-$version-android.zip" > "dl/llvm-$version-android.zip"
-          echo "$sum  dl/llvm-$version-android.zip" | sha256sum -c - || {
-            echo "::error::$LLVM_FROM's latest APK doesn't hold the LLVM $version Builder.java expects"
-            exit 1
-          }
-          echo "LLVM_ZIP=$PWD/dl/llvm-$version-android.zip" >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build bison flex glslang-tools python3-mako python3-yaml >/dev/null
+          bash scripts/android/ci-packs.sh "$PWD/dl" "https://github.com/$LLVM_FROM/releases/latest/download/pocket-native.apk" >> "$GITHUB_ENV"
 
       - name: Signing key
         env:
