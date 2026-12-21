@@ -35,7 +35,10 @@ final class Drivers {
     static final String BUILT_IN = "turnip";
     /** the Turnip build.sh packs, pocket-native-turnip-<version>.zip, checked against its sum */
     static final String TURNIP = "26.3.2";
-    static final String TURNIP_SHA256 = "40403d78e6b3ef5dce0ab6f596ab3ae0419cc31b5ff7de65dfb630baf35418c3";
+    // this fork: the zip scripts/android/ci-packs.sh packs from the official
+    // APK's driver; the official build's zip was
+    // 40403d78e6b3ef5dce0ab6f596ab3ae0419cc31b5ff7de65dfb630baf35418c3
+    static final String TURNIP_SHA256 = "4cbe30cbb2ca444d93e558343b1d857ec5f43879afdd30ff1c6bbdec6a3024a1";
     /** the most a driver's files may take, all told */
     private static final long MOST = 256L << 20;
     /** EM_AARCH64 */
